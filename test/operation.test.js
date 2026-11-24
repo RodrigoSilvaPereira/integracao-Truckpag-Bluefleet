@@ -11,8 +11,7 @@ const task = { id: '1', chave_evento: 'kma1:test00000001', vehicle_id: 900000001
 
 async function run(overrides = {}, beforePost = async () => true) {
   const state = { vehicle_id: task.vehicle_id, placa: task.placa, situacao: 'LOCADO',
-    id_contrato_locacao:'9000000001', confirmado_atual: 125501,
-    post_aceito: true, km_apos_post: task.km, ...overrides };
+    confirmado_atual: 125501, post_aceito: true, km_apos_post: task.km, ...overrides };
   const bluefleet = fixtureBlueFleet(state);
   return { outcome: await executeTask({ task, bluefleet, mutex: new Mutex(), beforePost }), bluefleet };
 }
@@ -22,9 +21,8 @@ test('fixture ajusta KM menor com a chave do evento', async () => {
   assert.equal(outcome.status, 'AJUSTADO');
   assert.equal(outcome.result.kmAfter, task.km);
   assert.equal(outcome.result.historicalRecordVerified, false);
-  assert.equal(outcome.result.source,'BLUEFLEET_CONTRACT_ODOMETER_OVERVIEW');
-  assert.equal(outcome.result.idContratoLocacao,'9000000001');
-  assert.equal(outcome.result.confirmacaoDepois.originId,'fixture-after');
+  assert.equal(outcome.result.source,'BLUEFLEET_VEHICLE_HTML_CONFIRMED');
+  assert.equal(outcome.result.confirmacaoDepois.updatedAt,'19/11/2026 10:00');
   assert.equal(bluefleet.posts, 1);
 });
 test('KM igual nao marca nem envia POST', async () => {
@@ -44,14 +42,23 @@ test('ID divergente vira revisao sem POST', async () => {
   assert.equal(outcome.status, 'REVISAO');
   assert.equal(bluefleet.posts, 0);
 });
-test('contrato ausente bloqueia antes de qualquer leitura ou POST',async()=>{
+test('tarefa sem contrato e processada normalmente',async()=>{
   const invalidTask={...task,evidencias:{}};
-  let reads=0;
-  const outcome=await executeTask({task:invalidTask,mutex:new Mutex(),
-    bluefleet:{getCurrent:async()=>{reads+=1;}},beforePost:async()=>true});
-  assert.equal(outcome.status,'REVISAO');
-  assert.match(outcome.error,/id_contrato_locacao/);
-  assert.equal(reads,0);
+  const state={vehicle_id:task.vehicle_id,placa:task.placa,situacao:'DISPONÍVEL',
+    confirmado_atual:125501,post_aceito:true,km_apos_post:task.km};
+  const bluefleet=fixtureBlueFleet(state);
+  const outcome=await executeTask({task:invalidTask,mutex:new Mutex(),bluefleet,beforePost:async()=>true});
+  assert.equal(outcome.status,'AJUSTADO');
+  assert.equal(bluefleet.posts,1);
+});
+test('DISPONIVEL e permitido; VENDIDO ou situacao ausente bloqueiam',async()=>{
+  assert.equal((await run({situacao:'DISPONÍVEL'})).outcome.status,'AJUSTADO');
+  const sold=await run({situacao:'VENDIDO'});
+  assert.equal(sold.outcome.status,'REVISAO');
+  assert.equal(sold.bluefleet.posts,0);
+  const absent=await run({situacao:''});
+  assert.equal(absent.outcome.status,'REVISAO');
+  assert.equal(absent.bluefleet.posts,0);
 });
 test('confirmado zero e referencia valida para considerar atualizacao',async()=>{
   const {outcome,bluefleet}=await run({confirmado_atual:0});
@@ -102,7 +109,7 @@ test('erro de iniciar_post e tratado como marcador possivelmente persistido', as
 });
 test('duas tarefas da mesma placa no mesmo dia permanecem independentes',async()=>{
   const state={vehicle_id:task.vehicle_id,placa:task.placa,situacao:'LOCADO',
-    id_contrato_locacao:'9000000001',confirmado_atual:120000,post_aceito:true,km_apos_post:125000};
+    confirmado_atual:120000,post_aceito:true,km_apos_post:125000};
   const bluefleet=fixtureBlueFleet(state);
   const first={...task,km:125000,leitura_em:'2026-11-19T08:00:00-03:00'};
   const second={...task,id:'2',chave_evento:'kma1:test00000002',km:127342,
@@ -117,8 +124,8 @@ test('duas tarefas da mesma placa no mesmo dia permanecem independentes',async()
 
 function confirmedCurrent(km) {
   return {vehicleId:task.vehicle_id,placa:task.placa,vehicleStatusName:'LOCADO',odometroAtual:km,
-    idContratoLocacao:'9000000001',source:'BLUEFLEET_CONTRACT_ODOMETER_OVERVIEW',
-    confirmacao:{name:'OS',originId:'os-real',updatedAt:'19/11/2026 08:20',confirmedAt:'2026-11-19T11:20:00.000Z'}};
+    source:'BLUEFLEET_VEHICLE_HTML_CONFIRMED',
+    confirmacao:{updatedAt:'19/11/2026 08:20',confirmedAt:'2026-11-19T11:20:00.000Z'}};
 }
 
 async function runPostResult(sent, kmAfter=125501, selectedTask=task, audit=null, beforePost=async()=>true) {
@@ -139,7 +146,7 @@ test('rejeicao INVALID_PREVIOUS_ODOMETER_HISTORY exata encerra em REVISAO',async
   assert.equal(outcome.status,'REVISAO');
   assert.deepEqual(outcome.result,{requestSent:true,requestAccepted:false,verifiedCurrent:false,
     kmBefore:125501,kmAfter:null,historicalRecordVerified:false,bluefleet:sent,
-    source:'BLUEFLEET_CONTRACT_ODOMETER_OVERVIEW',idContratoLocacao:'9000000001',
+    source:'BLUEFLEET_VEHICLE_HTML_CONFIRMED',
     confirmacaoAntes:confirmedCurrent(0).confirmacao});
   assert.match(outcome.error,/HTTP 400 INVALID_PREVIOUS_ODOMETER_HISTORY.*Hodometro anterior invalido/);
   assert.equal(posts,1);

@@ -47,8 +47,8 @@ test('falha de auditoria apos iniciar_post confirmado reconcilia sem POST', asyn
     };
     const bluefleet = {
       getCurrent: async () => ({ vehicleId: task.vehicle_id, placa: task.placa,
-        odometroAtual: 125501, vehicleStatusName: 'LOCADO', idContratoLocacao:'9000000001',
-        source:'BLUEFLEET_CONTRACT_ODOMETER_OVERVIEW',confirmacao:{name:'OS',originId:'x',updatedAt:'19/11/2026 08:00'} }),
+        odometroAtual: 125501, vehicleStatusName: 'LOCADO',
+        source:'BLUEFLEET_VEHICLE_HTML_CONFIRMED',confirmacao:{updatedAt:'19/11/2026 08:00'} }),
       postHistorical: async () => { postCalls += 1; return { accepted: true }; }
     };
     const audit = { get: () => null, record: async () => { throw new Error('disco indisponivel'); } };

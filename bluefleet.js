@@ -1,5 +1,6 @@
 'use strict';
-const { normalizePlate, vehicleId, rentalContractId, parseConfirmedOdometer,
+const { parse } = require('node-html-parser');
+const { normalizePlate, vehicleId, parseConfirmedOdometer,
   parseConfirmedUpdatedAt, getLoginRedirect } = require('./validation');
 
 const ORIGIN = 'https://app.bluefleet.com.br';
@@ -16,10 +17,6 @@ function vehicleFilterUrl(placa) {
     `${placaNormalizada.slice(0, 3)}-${placaNormalizada.slice(3)}`;
 
   return `${ORIGIN}/component/vehicle/filter?search=${encodeURIComponent(placaFormatada)}&count=100`;
-}
-
-function confirmedOdometerUrl(idContratoLocacao) {
-  return `${ORIGIN}/component/contract/item/${rentalContractId(idContratoLocacao)}/odometer/overview`;
 }
 
 class RemoteError extends Error {
@@ -40,8 +37,7 @@ async function checkSession(context, id) {
     let authenticated = status === 200;
     if (authenticated) {
       const html = await response.text();
-      if (/<input\b[^>]*\bname=["'](?:Email|Password)["']/i.test(html)
-        || /<title[^>]*>\s*Acesso\s*-\s*Blue Fleet\s*<\/title>/i.test(html)) authenticated = false;
+      if (isLoginDocument(parse(html))) authenticated = false;
     }
     return { authenticated, httpStatus: status,
       redirectedToLogin: getLoginRedirect(status, response.headers().location || ''),
@@ -74,35 +70,87 @@ function extractVehicle(data, expected) {
   };
 }
 
-function extractConfirmedOdometer(data, idContratoLocacao) {
-  const contract = rentalContractId(idContratoLocacao);
-  if (!data || typeof data !== 'object' || !Array.isArray(data.data)) {
-    throw new RemoteError('Resposta inesperada do overview confirmado (nao contem data[])', 409);
+function normalizedText(node) {
+  return String(node?.textContent || '').replace(/\s+/g, ' ').trim();
+}
+
+function hasClasses(node, classes) {
+  const names = String(node?.getAttribute?.('class') || '').split(/\s+/);
+  return classes.every(name => names.includes(name));
+}
+
+function closestWithClasses(node, classes) {
+  let current = node;
+  while (current) {
+    if (hasClasses(current, classes)) return current;
+    current = current.parentNode;
   }
-  const confirmed = data.data.filter(item => String(item?.updateType || '').trim()
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase() === 'CONFIRMADA');
-  if (confirmed.length === 0) throw new RemoteError('Nenhum odometro confirmado valido para o contrato', 409);
-  let parsed;
-  try {
-    parsed = confirmed.map(item => {
-      if (typeof item.name !== 'string' || !item.name.trim() || item.originId === null || item.originId === undefined
-          || String(item.originId).trim() === '') throw new Error('origem confirmada ausente');
-      return {
-        km: parseConfirmedOdometer(item.odometer),
-        epoch: parseConfirmedUpdatedAt(item.updatedAt),
-        confirmation: { name: item.name.trim(), originId: String(item.originId), updatedAt: item.updatedAt.trim(),
-          confirmedAt: new Date(parseConfirmedUpdatedAt(item.updatedAt)).toISOString(), updateType: 'Confirmada' }
-      };
+  return null;
+}
+
+function isLoginDocument(root) {
+  const title = normalizedText(root.querySelector('title'));
+  const loginInput = root.querySelectorAll('input').some(input => ['Email', 'Password'].includes(input.getAttribute('name')));
+  return loginInput || title === 'Acesso - Blue Fleet';
+}
+
+function extractConfirmedHtml(html, expected) {
+  let root;
+  try { root = parse(html); }
+  catch (err) { throw new RemoteError(`HTML do cadastro invalido: ${err.message}`, 409); }
+  if (isLoginDocument(root)) throw new RemoteError('Sessao Blue Fleet expirada ou acesso negado', 503);
+
+  const plateHeaders = root.querySelectorAll('div.pr-3.d-inline strong')
+    .filter(strong => normalizedText(strong) === 'Placa:');
+  const plateValues = plateHeaders.flatMap(strong => {
+    const container = closestWithClasses(strong, ['pr-3', 'd-inline']);
+    return container ? container.querySelectorAll('span.text-header-normal') : [];
+  });
+  if (plateHeaders.length !== 1 || plateValues.length !== 1 || !normalizedText(plateValues[0])) {
+    throw new RemoteError('Placa do cabecalho ausente ou duplicada', 409);
+  }
+  let renderedPlate;
+  try { renderedPlate = normalizePlate(normalizedText(plateValues[0])); }
+  catch { throw new RemoteError('Placa do cabecalho invalida', 409); }
+  if (renderedPlate !== expected.placa) throw new RemoteError('Placa do cadastro diverge da placa esperada', 409);
+
+  const headings = root.querySelectorAll('h1,h2,h3,h4,h5,h6,legend,label,span,div')
+    .filter(node => normalizedText(node) === 'Utilização');
+  const blocks = [];
+  for (const heading of headings) {
+    let node = heading.parentNode;
+    while (node) {
+      const labels = node.querySelectorAll?.('label.form-label') || [];
+      if (labels.some(label => normalizedText(label) === 'Km confirmada:')
+          && labels.some(label => normalizedText(label) === 'Confirmada em:')) {
+        blocks.push(node);
+        break;
+      }
+      node = node.parentNode;
+    }
+  }
+  const uniqueBlocks = [...new Set(blocks)];
+  if (uniqueBlocks.length !== 1) throw new RemoteError('Bloco Utilizacao confirmado ausente ou duplicado', 409);
+  const block = uniqueBlocks[0];
+  const field = labelText => {
+    const labels = block.querySelectorAll('label.form-label').filter(label => normalizedText(label) === labelText);
+    const spans = labels.flatMap(label => {
+      const group = closestWithClasses(label, ['form-group']);
+      return group ? group.querySelectorAll('span.form-data') : [];
     });
-  } catch (err) { throw new RemoteError(`Overview confirmado invalido: ${err.message}`, 409); }
-  const latestEpoch = Math.max(...parsed.map(item => item.epoch));
-  const latest = parsed.filter(item => item.epoch === latestEpoch);
-  if (new Set(latest.map(item => item.km)).size > 1) {
-    throw new RemoteError('Empate de data entre odometros confirmados com KMs diferentes', 409);
-  }
-  latest.sort((a, b) => `${a.confirmation.name}:${a.confirmation.originId}`.localeCompare(`${b.confirmation.name}:${b.confirmation.originId}`));
-  return { odometroAtual: latest[0].km, source: 'BLUEFLEET_CONTRACT_ODOMETER_OVERVIEW',
-    idContratoLocacao: contract, confirmacao: latest[0].confirmation };
+    if (labels.length !== 1 || spans.length !== 1 || !normalizedText(spans[0])) {
+      throw new RemoteError(`Campo ${labelText} ausente ou duplicado`, 409);
+    }
+    return normalizedText(spans[0]);
+  };
+  const kmText = field('Km confirmada:');
+  const dateText = field('Confirmada em:');
+  try {
+    const odometroAtual = parseConfirmedOdometer(kmText);
+    const epoch = parseConfirmedUpdatedAt(dateText);
+    return { odometroAtual, source: 'BLUEFLEET_VEHICLE_HTML_CONFIRMED',
+      confirmacao: { updatedAt: dateText, confirmedAt: new Date(epoch).toISOString() } };
+  } catch (err) { throw new RemoteError(`Odometro confirmado no HTML invalido: ${err.message}`, 409); }
 }
 
 async function getCurrent(context, expected) {
@@ -119,19 +167,19 @@ async function getCurrent(context, expected) {
   try { data = await response.json(); }
   catch { throw new RemoteError('GET retornou resposta nao JSON; verificar autenticacao', 503); }
   const identity = extractVehicle(data, expected);
-  const overviewResponse = await context.request.get(confirmedOdometerUrl(expected.idContratoLocacao), {
+  const pageResponse = await context.request.get(vehiclePage(expected.vehicleId), {
     timeout: REQUEST_TIMEOUT_MS, maxRedirects: 0, failOnStatusCode: false,
-    headers: { Accept: 'application/json', 'Cache-Control': 'no-cache, no-store', Pragma: 'no-cache', Referer: vehiclePage(expected.vehicleId) }
+    headers: { Accept: 'text/html,application/xhtml+xml', 'Cache-Control': 'no-cache, no-store', Pragma: 'no-cache' }
   });
-  const overviewStatus = overviewResponse.status();
-  if (getLoginRedirect(overviewStatus, overviewResponse.headers().location || '')) {
+  const pageStatus = pageResponse.status();
+  if (getLoginRedirect(pageStatus, pageResponse.headers().location || '')) {
     throw new RemoteError('Sessao Blue Fleet expirada ou acesso negado', 503);
   }
-  if (overviewStatus !== 200) throw new RemoteError(`GET do odometro confirmado retornou HTTP ${overviewStatus}`, 502);
-  let overview;
-  try { overview = await overviewResponse.json(); }
-  catch { throw new RemoteError('Overview confirmado retornou resposta nao JSON', 409); }
-  return { ...identity, ...extractConfirmedOdometer(overview, expected.idContratoLocacao) };
+  if (pageStatus !== 200) throw new RemoteError(`GET do cadastro do veiculo retornou HTTP ${pageStatus}`, 502);
+  let html;
+  try { html = await pageResponse.text(); }
+  catch { throw new RemoteError('Cadastro do veiculo retornou resposta ilegivel', 409); }
+  return { ...identity, ...extractConfirmedHtml(html, expected) };
 }
 
 async function postHistorical(context, expected, payload) {
@@ -155,5 +203,5 @@ async function postHistorical(context, expected, payload) {
   return { httpStatus: status, accepted: status >= 200 && status < 300 && result.isSuccess, response: result };
 }
 
-module.exports = { checkSession, getCurrent, postHistorical, extractVehicle, extractConfirmedOdometer,
-  vehiclePage, vehicleFilterUrl, confirmedOdometerUrl, RemoteError };
+module.exports = { checkSession, getCurrent, postHistorical, extractVehicle, extractConfirmedHtml,
+  vehiclePage, vehicleFilterUrl, RemoteError };

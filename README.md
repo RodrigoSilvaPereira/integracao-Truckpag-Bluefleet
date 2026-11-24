@@ -12,7 +12,7 @@ npm run simular
 
 O simulador le `03_REGISTRO_TESTE.json`, usa o mesmo decisor do consumidor e cria `teste-saida.json` com `simulado: true`.
 
-O consumidor exige `evidencias.id_contrato_locacao` como string de digitos positivos. As rotas locais de consulta usam `id_contrato_locacao` na query; preview/update usam o mesmo campo no JSON. O KM de decisao e verificacao vem exclusivamente do odometro `Confirmada` mais recente no overview desse contrato.
+O KM de decisao e verificacao vem exclusivamente do HTML autenticado do cadastro do veiculo; `id_contrato_locacao` antigo e aceito, mas ignorado.
 
 ## Executar
 

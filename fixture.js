@@ -6,8 +6,8 @@ const { Mutex } = require('./mutex');
 
 function fixtureBlueFleet(state) {
   let km = state.confirmado_atual;
-  let confirmation = { name: state.origem_confirmada || 'Manual', originId: String(state.origin_id || 'fixture-before'),
-    updatedAt: state.confirmado_em || '18/11/2026 09:00', confirmedAt: '2026-11-18T12:00:00.000Z', updateType: 'Confirmada' };
+  let confirmation = { updatedAt: state.confirmado_em || '18/11/2026 09:00',
+    confirmedAt: '2026-11-18T12:00:00.000Z' };
   return {
     get posts() { return this._posts || 0; },
     async getCurrent(expected) {
@@ -15,8 +15,7 @@ function fixtureBlueFleet(state) {
       return {
         vehicleId: state.vehicle_id, placa: state.placa,
         odometroAtual: km, vehicleStatusName: state.situacao,
-        idContratoLocacao: state.id_contrato_locacao,
-        source: 'BLUEFLEET_CONTRACT_ODOMETER_OVERVIEW', confirmacao: confirmation
+        source: 'BLUEFLEET_VEHICLE_HTML_CONFIRMED', confirmacao: confirmation
       };
     },
     async postHistorical(expected) {
@@ -27,8 +26,7 @@ function fixtureBlueFleet(state) {
       }
       if (state.post_aceito) {
         km = state.km_apos_post;
-        confirmation = { name: 'Manual', originId: 'fixture-after', updatedAt: '19/11/2026 10:00',
-          confirmedAt: '2026-11-19T13:00:00.000Z', updateType: 'Confirmada' };
+        confirmation = { updatedAt: '19/11/2026 10:00', confirmedAt: '2026-11-19T13:00:00.000Z' };
       }
       return { accepted: state.post_aceito === true, httpStatus: state.post_aceito ? 200 : 502,
         response: { code: state.post_aceito ? 'SIMULADO_OK' : 'SIMULADO_FALHA', isSuccess: state.post_aceito === true } };

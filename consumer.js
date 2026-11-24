@@ -32,8 +32,7 @@ class Consumer {
           if (ok && this.audit) await this.audit.record({ idempotencyKey: task.chave_evento,
             vehicleId: task.vehicle_id, placa: task.placa, odometro: task.km,
             kmBefore: km, token: task.reserva_token, state: 'POST_STARTED',
-            source: current.source, idContratoLocacao: expected.idContratoLocacao,
-            confirmacaoAntes: current.confirmacao });
+            source: current.source, confirmacaoAntes: current.confirmacao });
           return ok;
         }
       });

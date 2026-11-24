@@ -11,8 +11,11 @@
     "check": "node --check main.js && node --check server.js && node --check consumer.js && node --check operation.js && node --check database.js"
   },
   "dependencies": {
+    "node-html-parser": "^9.0.7",
     "pg": "^8.16.3",
     "playwright": "^1.56.0"
   },
-  "engines": { "node": ">=20" }
+  "engines": {
+    "node": ">=20"
+  }
 }

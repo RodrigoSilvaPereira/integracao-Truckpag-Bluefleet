@@ -46,13 +46,6 @@ function parseConfirmedOdometer(value) {
   return normalizeKm(km);
 }
 
-function rentalContractId(value) {
-  if (typeof value !== 'string' || !/^[1-9][0-9]*$/.test(value)) {
-    throw new Error('id_contrato_locacao obrigatorio como string de digitos positivos');
-  }
-  return value;
-}
-
 function parseConfirmedUpdatedAt(value) {
   if (typeof value !== 'string') throw new Error('updatedAt confirmado ausente ou invalido');
   const match = /^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2})$/.exec(value.trim());
@@ -87,20 +80,18 @@ function parseCurrentQuery(url) {
   const plate = params.get('placa');
   const id = params.get('vehicleId');
   if (!id || !/^[1-9][0-9]{0,9}$/.test(id)) throw new Error('vehicleId obrigatorio na query');
-  return { vehicleId: vehicleId(Number(id)), placa: normalizePlate(plate),
-    idContratoLocacao: rentalContractId(params.get('id_contrato_locacao')) };
+  return { vehicleId: vehicleId(Number(id)), placa: normalizePlate(plate) };
 }
 
 function parseUpdate(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Corpo JSON invalido');
   if (Object.hasOwn(body, 'updateLastOdometer') || Object.hasOwn(body, 'currentOdometerDate') || Object.hasOwn(body, 'modo')) {
-    throw new Error('Nao informe campos internos: o servidor fixa updateLastOdometer=false e data/hora atual');
+    throw new Error('Nao informe campos internos: o servidor fixa updateLastOdometer=true e data/hora atual');
   }
   const parsed = {
     vehicleId: vehicleId(body.vehicleId),
     placa: normalizePlate(body.placa),
-    odometro: normalizeKm(body.odometro),
-    idContratoLocacao: rentalContractId(body.id_contrato_locacao)
+    odometro: normalizeKm(body.odometro)
   };
   if (body.idempotencyKey !== undefined) {
     if (typeof body.idempotencyKey !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9:._-]{7,127}$/.test(body.idempotencyKey)) {
@@ -132,6 +123,6 @@ function getLoginRedirect(status, location) {
 
 module.exports = {
   normalizePlate, vehicleId, normalizeKm, parseOdometerDisplayed, parseConfirmedOdometer,
-  rentalContractId, parseConfirmedUpdatedAt,
+  parseConfirmedUpdatedAt,
   parseCurrentQuery, parseUpdate, makeHistoricalPayload, getLoginRedirect
 };

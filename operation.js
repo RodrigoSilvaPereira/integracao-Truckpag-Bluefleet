@@ -1,5 +1,5 @@
 'use strict';
-const { normalizePlate, vehicleId, normalizeKm, rentalContractId, makeHistoricalPayload } = require('./validation');
+const { normalizePlate, vehicleId, normalizeKm, makeHistoricalPayload } = require('./validation');
 
 function evaluate(current, requested) {
   if (current === requested) return 'ALINHADO_SEM_ESCRITA';
@@ -8,19 +8,16 @@ function evaluate(current, requested) {
 }
 
 function expectedFromTask(task) {
-  const evidence = task.evidencias && typeof task.evidencias === 'object' ? task.evidencias : {};
   return {
     vehicleId: vehicleId(Number(task.vehicle_id ?? task.vehicleId)),
     placa: normalizePlate(task.placa),
     odometro: normalizeKm(Number(task.km ?? task.odometro)),
-    idempotencyKey: String((task.chave_evento ?? task.idempotencyKey) || ''),
-    idContratoLocacao: rentalContractId(evidence.id_contrato_locacao ?? task.idContratoLocacao)
+    idempotencyKey: String((task.chave_evento ?? task.idempotencyKey) || '')
   };
 }
 
 function confirmedReference(current, suffix) {
-  return { source: current.source, idContratoLocacao: current.idContratoLocacao,
-    [`confirmacao${suffix}`]: current.confirmacao };
+  return { source: current.source, [`confirmacao${suffix}`]: current.confirmacao };
 }
 
 function result(status, data = {}, error = null) { return { status, result: data, error }; }
@@ -62,11 +59,10 @@ async function executeTask(options) {
     let identityMatches = false;
     try {
       identityMatches = Number(current.vehicleId) === expected.vehicleId
-        && normalizePlate(current.placa) === expected.placa
-        && rentalContractId(current.idContratoLocacao) === expected.idContratoLocacao;
+        && normalizePlate(current.placa) === expected.placa;
     } catch { identityMatches = false; }
     if (!identityMatches) {
-      return result('REVISAO', { requestSent: false, kmAfter: current.odometroAtual }, 'ID, placa ou contrato divergem na BlueFleet');
+      return result('REVISAO', { requestSent: false, kmAfter: current.odometroAtual }, 'ID ou placa divergem na BlueFleet');
     }
     const beforeReference = confirmedReference(current, 'Antes');
     const decision = evaluate(current.odometroAtual, expected.odometro);
@@ -80,9 +76,9 @@ async function executeTask(options) {
     }
     const normalizedStatus = String(current.vehicleStatusName || current.situacao || '').toUpperCase()
       .normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
-    if (normalizedStatus !== 'LOCADO') {
+    if (!normalizedStatus || normalizedStatus === 'VENDIDO') {
       return result('REVISAO', { requestSent: false, kmBefore: current.odometroAtual,
-        kmAfter: current.odometroAtual, ...beforeReference }, `Status nao homologado para escrita: ${normalizedStatus || 'VAZIO'}`);
+        kmAfter: current.odometroAtual, ...beforeReference }, `Status impede escrita: ${normalizedStatus || 'VAZIO'}`);
     }
 
     let marked;

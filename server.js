@@ -65,13 +65,13 @@ async function handle(req, res) {
     }
     if (!expected.idempotencyKey) return json(res, 400, { ok: false, error: 'idempotencyKey obrigatoria' });
     const task = { vehicle_id: expected.vehicleId, placa: expected.placa, km: expected.odometro,
-      chave_evento: expected.idempotencyKey, evidencias: { id_contrato_locacao: expected.idContratoLocacao } };
+      chave_evento: expected.idempotencyKey };
     const bluefleet = { getCurrent: value => getCurrent(runtime.context, value),
       postHistorical: (value, payload) => postHistorical(runtime.context, value, payload) };
     let outcome = await executeTask({ task, bluefleet, mutex: runtime.mutex, audit: runtime.audit, beforePost: async (km, value, current) => {
       await runtime.audit.record({ idempotencyKey: value.idempotencyKey, vehicleId: value.vehicleId,
         placa: value.placa, odometro: value.odometro, kmBefore: km, state: 'POST_STARTED',
-        source: current.source, idContratoLocacao: current.idContratoLocacao, confirmacaoAntes: current.confirmacao });
+        source: current.source, confirmacaoAntes: current.confirmacao });
       return true;
     } });
     if (outcome.result.requestSent === true) {
