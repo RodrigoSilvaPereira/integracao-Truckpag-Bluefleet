@@ -1,0 +1,11 @@
+{
+  "modo": "fixture",
+  "escrita_habilitada": false,
+  "agente": "BLUEFLEET-WINDOWS-01",
+  "intervalo_segundos": 30,
+  "lease_segundos": 180,
+  "fixture": "03_REGISTRO_TESTE.json",
+  "saida_teste": "teste-saida.json",
+  "api": {"host": "127.0.0.1", "porta": 8787},
+  "banco": {"host": "PREENCHER", "port": 5432, "database": "bi", "user": "PREENCHER", "password": "PREENCHER", "ssl": false, "connectionTimeoutMillis": 10000, "max": 3}
+}

@@ -1,0 +1,153 @@
+'use strict';
+const { normalizePlate, vehicleId, normalizeKm, rentalContractId, makeHistoricalPayload } = require('./validation');
+
+function evaluate(current, requested) {
+  if (current === requested) return 'ALINHADO_SEM_ESCRITA';
+  if (current > requested) return 'REVISAO_BLUEFLEET_MAIOR';
+  return 'PRONTO_PARA_REGISTRO_HISTORICO';
+}
+
+function expectedFromTask(task) {
+  const evidence = task.evidencias && typeof task.evidencias === 'object' ? task.evidencias : {};
+  return {
+    vehicleId: vehicleId(Number(task.vehicle_id ?? task.vehicleId)),
+    placa: normalizePlate(task.placa),
+    odometro: normalizeKm(Number(task.km ?? task.odometro)),
+    idempotencyKey: String((task.chave_evento ?? task.idempotencyKey) || ''),
+    idContratoLocacao: rentalContractId(evidence.id_contrato_locacao ?? task.idContratoLocacao)
+  };
+}
+
+function confirmedReference(current, suffix) {
+  return { source: current.source, idContratoLocacao: current.idContratoLocacao,
+    [`confirmacao${suffix}`]: current.confirmacao };
+}
+
+function result(status, data = {}, error = null) { return { status, result: data, error }; }
+
+function classifyReadError(err) {
+  if (err?.httpStatus === 409 || /diverg|placa|ID|status/i.test(err?.message || '')) {
+    return result('REVISAO', { requestSent: false }, err.message);
+  }
+  return result('ERRO_TEMPORARIO', {}, err?.message || 'Falha ao consultar BlueFleet');
+}
+
+async function executeTask(options) {
+  const { task, bluefleet, beforePost, mutex, audit = null, now = () => new Date() } = options;
+  let expected;
+  try { expected = expectedFromTask(task); }
+  catch (err) { return result('REVISAO', { requestSent: false }, err.message); }
+  if (!expected.idempotencyKey) return result('REVISAO', { requestSent: false }, 'chave_evento ausente');
+
+  return mutex.runExclusive(async () => {
+    let prior;
+    try { prior = audit ? await audit.get(expected.idempotencyKey) : null; }
+    catch (err) { return result('ERRO_TEMPORARIO', {}, `Falha ao consultar auditoria: ${err.message}`); }
+    if (prior) {
+      return result('AGUARDANDO_RECONCILIACAO', {
+        requestSent: prior.requestSent ?? 'POSSIVEL',
+        requestAccepted: prior.requestAccepted ?? null,
+        verifiedCurrent: false,
+        kmBefore: prior.kmBefore ?? null,
+        kmAfter: prior.kmAfter ?? null,
+        historicalRecordVerified: false,
+        auditState: prior.state || 'DESCONHECIDO'
+      }, 'Chave possui tentativa anterior; reconciliar sem novo POST');
+    }
+
+    let current;
+    try { current = await bluefleet.getCurrent(expected); }
+    catch (err) { return classifyReadError(err); }
+
+    let identityMatches = false;
+    try {
+      identityMatches = Number(current.vehicleId) === expected.vehicleId
+        && normalizePlate(current.placa) === expected.placa
+        && rentalContractId(current.idContratoLocacao) === expected.idContratoLocacao;
+    } catch { identityMatches = false; }
+    if (!identityMatches) {
+      return result('REVISAO', { requestSent: false, kmAfter: current.odometroAtual }, 'ID, placa ou contrato divergem na BlueFleet');
+    }
+    const beforeReference = confirmedReference(current, 'Antes');
+    const decision = evaluate(current.odometroAtual, expected.odometro);
+    if (decision === 'ALINHADO_SEM_ESCRITA') {
+      return result('JA_ALINHADO', { requestSent: false, kmBefore: current.odometroAtual,
+        kmAfter: expected.odometro, ...beforeReference });
+    }
+    if (decision === 'REVISAO_BLUEFLEET_MAIOR') {
+      return result('REVISAO', { requestSent: false, kmBefore: current.odometroAtual,
+        kmAfter: current.odometroAtual, ...beforeReference }, 'BlueFleet possui KM confirmado maior; reducao bloqueada');
+    }
+    const normalizedStatus = String(current.vehicleStatusName || current.situacao || '').toUpperCase()
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+    if (normalizedStatus !== 'LOCADO') {
+      return result('REVISAO', { requestSent: false, kmBefore: current.odometroAtual,
+        kmAfter: current.odometroAtual, ...beforeReference }, `Status nao homologado para escrita: ${normalizedStatus || 'VAZIO'}`);
+    }
+
+    let marked;
+    try { marked = await beforePost(current.odometroAtual, expected, current); }
+    catch (err) {
+      return result('AGUARDANDO_RECONCILIACAO', {
+        requestSent: 'POSSIVEL', requestAccepted: null, verifiedCurrent: false,
+        kmBefore: current.odometroAtual, kmAfter: null, historicalRecordVerified: false, ...beforeReference
+      }, `Confirmacao de iniciar_post inconclusiva: ${err.message}`);
+    }
+    if (marked !== true) return result('ERRO_TEMPORARIO', {}, 'Reserva invalida ou vencida; POST nao iniciado');
+
+    const payload = makeHistoricalPayload(expected.odometro, now());
+    let sent;
+    try { sent = await bluefleet.postHistorical(expected, payload); }
+    catch (err) {
+      return result('AGUARDANDO_RECONCILIACAO', {
+        requestSent: 'POSSIVEL', kmBefore: current.odometroAtual, kmAfter: null,
+        historicalRecordVerified: false, ...beforeReference
+      }, `Resultado do POST incerto: ${err.message}`);
+    }
+    const invalidPreviousHistory = sent?.accepted === false
+      && sent.httpStatus === 400
+      && sent.response?.isSuccess === false
+      && sent.response?.code === 'INVALID_PREVIOUS_ODOMETER_HISTORY';
+    if (invalidPreviousHistory) {
+      const message = String(sent.response.message ?? '');
+      return result('REVISAO', {
+        requestSent: true, requestAccepted: false, verifiedCurrent: false,
+        kmBefore: current.odometroAtual, kmAfter: null, historicalRecordVerified: false,
+        bluefleet: sent, ...beforeReference
+      }, `BlueFleet HTTP 400 ${sent.response.code}; mensagem: ${message}`);
+    }
+    if (!sent?.accepted) {
+      return result('AGUARDANDO_RECONCILIACAO', {
+        requestSent: true, requestAccepted: false, verifiedCurrent: false,
+        kmBefore: current.odometroAtual, kmAfter: null, historicalRecordVerified: false,
+        bluefleet: sent || null, ...beforeReference
+      }, 'POST nao teve aceitacao conclusiva; nao reenviar');
+    }
+
+    let verified;
+    try { verified = await bluefleet.getCurrent(expected); }
+    catch (err) {
+      return result('AGUARDANDO_RECONCILIACAO', {
+        requestSent: true, requestAccepted: true, verifiedCurrent: false,
+        kmBefore: current.odometroAtual, kmAfter: null, historicalRecordVerified: false,
+        bluefleet: sent, ...beforeReference
+      }, `POST aceito, mas GET de verificacao falhou: ${err.message}`);
+    }
+    if (verified.odometroAtual !== expected.odometro) {
+      return result('AGUARDANDO_RECONCILIACAO', {
+        requestSent: true, requestAccepted: true, verifiedCurrent: false,
+        kmBefore: current.odometroAtual, kmAfter: verified.odometroAtual,
+        historicalRecordVerified: false, bluefleet: sent, ...beforeReference,
+        ...confirmedReference(verified, 'Depois')
+      }, 'POST aceito, mas KM vigente nao foi confirmado exatamente');
+    }
+    return result('AJUSTADO', {
+      requestSent: true, requestAccepted: true, verifiedCurrent: true,
+      kmBefore: current.odometroAtual, kmAfter: verified.odometroAtual,
+      historicalRecordVerified: false, bluefleet: sent, ...beforeReference,
+      ...confirmedReference(verified, 'Depois')
+    });
+  });
+}
+
+module.exports = { executeTask, evaluate, expectedFromTask };

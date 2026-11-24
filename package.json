@@ -1,0 +1,18 @@
+{
+  "name": "bluefleet-odometro-api-local",
+  "version": "3.0.0",
+  "private": true,
+  "description": "API local Playwright para consulta do KM e registro historico datado na Blue Fleet, escrita bloqueada por padrao",
+  "scripts": {
+    "simular": "node main.js --modo fixture",
+    "preview": "node main.js --modo db-preview",
+    "start": "node main.js",
+    "test": "node --test test/*.test.js",
+    "check": "node --check main.js && node --check server.js && node --check consumer.js && node --check operation.js && node --check database.js"
+  },
+  "dependencies": {
+    "pg": "^8.16.3",
+    "playwright": "^1.56.0"
+  },
+  "engines": { "node": ">=20" }
+}

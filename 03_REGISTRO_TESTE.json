@@ -1,0 +1,41 @@
+{
+  "contrato": "KM_API_V1",
+  "simulado": true,
+  "tarefa": {
+    "id": "1",
+    "chave_evento": "kma1:fixture000000000000000000000001",
+    "origem": "INICIAL",
+    "transacao_id": "TESTE-0001",
+    "versao_origem": "1",
+    "vehicle_id": 900000001,
+    "placa": "TST1A01",
+    "km": 127342,
+    "leitura_em": "2026-11-18T10:00:00-03:00",
+    "evidencias": {"classificacao": "ALTA_CONFIANCA", "regra": "fixture", "ficticio": true, "id_contrato_locacao": "9000000001"},
+    "status": "EM_PROCESSAMENTO",
+    "tentativas": 1,
+    "proxima_tentativa_em": "2026-11-18T13:00:00Z",
+    "reserva_token": "00000000-0000-4000-8000-000000000001",
+    "agente": "FIXTURE",
+    "reserva_ate": "2099-01-01T00:00:00Z",
+    "km_antes": null,
+    "km_depois": null,
+    "ultimo_erro": null,
+    "criado_em": "2026-11-18T13:00:00Z",
+    "atualizado_em": "2026-11-18T13:00:00Z"
+  },
+  "bluefleet_simulada": {
+    "vehicle_id": 900000001,
+    "placa": "TST1A01",
+    "situacao": "LOCADO",
+    "id_contrato_locacao": "9000000001",
+    "confirmado_atual": 125501,
+    "origem_confirmada": "OS",
+    "origin_id": "fixture-os-1",
+    "confirmado_em": "18/11/2026 09:44",
+    "post_aceito": true,
+    "km_apos_post": 127342,
+    "falha_apos_post": false
+  },
+  "esperado": {"status": "AJUSTADO", "posts_simulados": 1, "km_antes": 125501, "km_depois": 127342}
+}

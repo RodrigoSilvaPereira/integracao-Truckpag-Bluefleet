@@ -1,0 +1,9 @@
+node_modules/
+.bluefleet-api-profile/
+.bluefleet-api-data/
+*.log
+.env
+*.key
+config.local.json
+teste-saida.json
+.bluefleet-api.lock
