@@ -1,4 +1,5 @@
 'use strict';
+const { RemoteError } = require('./bluefleet');
 const { normalizePlate, vehicleId, normalizeKm, makeHistoricalPayload } = require('./validation');
 
 function evaluate(current, requested) {
@@ -20,13 +21,19 @@ function confirmedReference(current, suffix) {
   return { source: current.source, [`confirmacao${suffix}`]: current.confirmacao };
 }
 
-function result(status, data = {}, error = null) { return { status, result: data, error }; }
+function result(status, data = {}, error = null) {
+  const code = status === 'AGUARDANDO_RECONCILIACAO' ? 'OUTCOME_UNCERTAIN'
+    : status === 'REVISAO' ? data.code || 'BUSINESS_REJECTION' : data.code;
+  return { status, result: data, error, code };
+}
 
 function classifyReadError(err) {
-  if (err?.httpStatus === 409 || /diverg|placa|ID|status/i.test(err?.message || '')) {
-    return result('REVISAO', { requestSent: false }, err.message);
+  const code = err instanceof RemoteError ? err.code : 'INFRASTRUCTURE_ERROR';
+  const phase = err instanceof RemoteError ? err.phase || 'READ' : 'READ';
+  if (code === 'IDENTITY_MISMATCH' || code === 'INVALID_VEHICLE_DATA') {
+    return result('REVISAO', { requestSent: false, code, phase }, err.message);
   }
-  return result('ERRO_TEMPORARIO', {}, err?.message || 'Falha ao consultar BlueFleet');
+  return result('ERRO_TEMPORARIO', { requestSent: false, code, phase }, code);
 }
 
 async function executeTask(options) {
@@ -52,6 +59,8 @@ async function executeTask(options) {
       }, 'Chave possui tentativa anterior; reconciliar sem novo POST');
     }
 
+    // A consulta de uma chave previamente protegida independe do navegador.
+    if (!bluefleet) return classifyReadError(new RemoteError('NOT_STARTED'));
     let current;
     try { current = await bluefleet.getCurrent(expected); }
     catch (err) { return classifyReadError(err); }
@@ -62,7 +71,7 @@ async function executeTask(options) {
         && normalizePlate(current.placa) === expected.placa;
     } catch { identityMatches = false; }
     if (!identityMatches) {
-      return result('REVISAO', { requestSent: false, kmAfter: current.odometroAtual }, 'ID ou placa divergem na BlueFleet');
+      return result('REVISAO', { requestSent: false, code: 'IDENTITY_MISMATCH', kmAfter: current.odometroAtual }, 'ID ou placa divergem na BlueFleet');
     }
     const beforeReference = confirmedReference(current, 'Antes');
     const decision = evaluate(current.odometroAtual, expected.odometro);
@@ -81,6 +90,9 @@ async function executeTask(options) {
         kmAfter: current.odometroAtual, ...beforeReference }, `Status impede escrita: ${normalizedStatus || 'VAZIO'}`);
     }
 
+    // Ainda nao chamamos iniciar_post. A partir da chamada, qualquer duvida reconcilia.
+    try { bluefleet.assertAvailable?.(); }
+    catch (err) { return classifyReadError(err); }
     let marked;
     try { marked = await beforePost(current.odometroAtual, expected, current); }
     catch (err) {
@@ -93,7 +105,11 @@ async function executeTask(options) {
 
     const payload = makeHistoricalPayload(expected.odometro, now());
     let sent;
-    try { sent = await bluefleet.postHistorical(expected, payload); }
+    try {
+      if (options.allowSend && !options.allowSend()) throw new Error('Envio bloqueado apos marcador');
+      options.phase?.('POST');
+      sent = await bluefleet.postHistorical(expected, payload);
+    }
     catch (err) {
       return result('AGUARDANDO_RECONCILIACAO', {
         requestSent: 'POSSIVEL', kmBefore: current.odometroAtual, kmAfter: null,
@@ -121,7 +137,8 @@ async function executeTask(options) {
     }
 
     let verified;
-    try { verified = await bluefleet.getCurrent(expected); }
+    options.phase?.('VERIFY');
+    try { verified = await bluefleet.getCurrent(expected, true); }
     catch (err) {
       return result('AGUARDANDO_RECONCILIACAO', {
         requestSent: true, requestAccepted: true, verifiedCurrent: false,

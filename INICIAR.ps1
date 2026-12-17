@@ -4,7 +4,7 @@ param(
   [string]$Fixture
 )
 
-$argumentos = @('main.js')
+$argumentos = @((Join-Path $PSScriptRoot 'main.js'))
 if ($Modo) { $argumentos += @('--modo', $Modo) }
 if ($Fixture) { $argumentos += @('--fixture', $Fixture) }
 & node @argumentos

@@ -113,7 +113,7 @@ function makeHistoricalPayload(km, now = new Date()) {
 }
 
 function getLoginRedirect(status, location) {
-  if ([401, 403].includes(status)) return true;
+  if (status === 401) return true;
   if (![301, 302, 303, 307, 308].includes(status)) return false;
   try {
     const u = new URL(location || '/', 'https://app.bluefleet.com.br');
