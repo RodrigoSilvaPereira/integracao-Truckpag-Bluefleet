@@ -12,7 +12,7 @@ npm run simular
 
 O simulador le `03_REGISTRO_TESTE.json`, usa o mesmo decisor do consumidor e cria `teste-saida.json` com `simulado: true`.
 
-O KM de decisao e verificacao vem exclusivamente do HTML autenticado do cadastro do veiculo; `id_contrato_locacao` antigo e aceito, mas ignorado.
+O KM de decisao e verificacao vem exclusivamente do HTML, autenticado do cadastro do veiculo; `id_contrato_locacao` antigo e aceito, mas ignorado.
 
 ## Executar
 
